@@ -80,7 +80,10 @@ in
     theme = "hyper";
     settings = {
       font.size = 14;
-      font.normal.family = "Hack Nerd Font";
+      # "Mono" variant, not plain "Hack Nerd Font": the non-Mono Nerd Fonts
+      # ship double-width icon glyphs, which knock the terminal's character
+      # grid out of alignment and make zellij's pane borders look ragged.
+      font.normal.family = "Hack Nerd Font Mono";
       selection.save_to_clipboard = true;
       terminal.shell.program = "zellij";
     };
@@ -90,50 +93,94 @@ in
   wayland.desktopManager.cosmic = {
     enable = true;
 
-    # COSMIC's "Terminal" action (Super+T by default) opens Alacritty
+    # COSMIC's "Terminal" action (Super+T, and Ctrl+Alt+T below) opens
+    # cosmic-term — a plain shell. Alacritty is still installed, but it
+    # execs straight into zellij, which is not what you want from a
+    # "give me a terminal" keystroke.
     systemActions = {
       __type = "map";
       value = [
         {
           key = { __type = "enum"; variant = "Terminal"; };
-          value = "alacritty";
+          value = "cosmic-term";
         }
       ];
     };
 
-    # Ubuntu habits: Ctrl+Alt+T for a terminal, Ctrl+Alt+1-4 for workspaces
+    # Ubuntu habits: Ctrl+Alt+T for a terminal, Ctrl+Alt+1-4 for workspaces.
+    #
+    # Arrow-key layout, reworked so nothing collides. COSMIC's stock layout
+    # puts Focus on Super+arrows, and because workspaces are stacked
+    # *vertically*, Focus(Up)/Focus(Down) silently roll over into the
+    # neighbouring workspace once there is no window that way — which is the
+    # "Super+Up flicks through workspaces" problem. So:
+    #
+    #   Super+Up          Maximize (toggles, so it also restores)
+    #   Super+Down        ToggleWindowFloating
+    #   Super+Left/Right  Focus left/right  (default; horizontal, never
+    #                     crosses a workspace, so it is safe to keep)
+    #   Super+Shift+arrow switch workspace   (was Move)
+    #   Super+Alt+arrow   move window        (rehomed from Super+Shift)
+    #
+    # Super+Ctrl+arrows stay on workspace switching as COSMIC ships them —
+    # harmless duplicates of Super+Shift, not clashes.
     shortcuts =
+      let
+        enum = variant: { __type = "enum"; inherit variant; };
+        dir = variant: payload: {
+          __type = "enum";
+          inherit variant;
+          value = [ (enum payload) ];
+        };
+      in
       [
         {
           key = "Ctrl+Alt+T";
-          action = {
-            __type = "enum";
-            variant = "System";
-            value = [ { __type = "enum"; variant = "Terminal"; } ];
-          };
+          action = dir "System" "Terminal";
+        }
+        {
+          key = "Super+Up";
+          action = enum "Maximize";
+        }
+        {
+          key = "Super+Down";
+          action = enum "ToggleWindowFloating";
         }
       ]
+      # Workspace switching onto Super+Shift. These override the stock
+      # Super+Shift+arrow Move bindings, which move to Super+Alt below.
+      ++ map (k: { key = "Super+Shift+${k}"; action = enum "PreviousWorkspace"; }) [ "Up" "Left" ]
+      ++ map (k: { key = "Super+Shift+${k}"; action = enum "NextWorkspace"; }) [ "Down" "Right" ]
+      # Move window, displaced off Super+Shift. Super+Alt was free apart
+      # from Super+Alt+Escape (Terminate).
+      ++ map
+        ({ k, d }: { key = "Super+Alt+${k}"; action = dir "Move" d; })
+        [
+          { k = "Up"; d = "Up"; }
+          { k = "Down"; d = "Down"; }
+          { k = "Left"; d = "Left"; }
+          { k = "Right"; d = "Right"; }
+        ]
       ++ map (n: {
         key = "Ctrl+Alt+${toString n}";
         action = { __type = "enum"; variant = "Workspace"; value = [ n ]; };
       }) [ 1 2 3 4 ];
   };
 
-  # ── One clipboard ─────────────────────────────────────
-  # Wayland has two: CLIPBOARD (Ctrl+C) and PRIMARY (select / middle-click).
-  # This copies every selection into CLIPBOARD so there's effectively one,
-  # and keeps a history (`cliphist list`).
-  systemd.user.services = {
-    clipboard-unify = {
-      Unit.Description = "Copy PRIMARY selection into CLIPBOARD";
-      Unit.PartOf = [ "graphical-session.target" ];
-      Unit.After = [ "graphical-session.target" ];
-      Service.ExecStart = "${pkgs.wl-clipboard}/bin/wl-paste --primary --watch ${pkgs.wl-clipboard}/bin/wl-copy";
-      Service.Restart = "on-failure";
-      Install.WantedBy = [ "graphical-session.target" ];
-    };
-  };
-  services.cliphist.enable = true;
+  # ── Clipboard ─────────────────────────────────────────
+  # Wayland has two selections: CLIPBOARD (Ctrl+C / Ctrl+Shift+C) and
+  # PRIMARY (select text / middle-click / Shift+Insert).
+  #
+  # There used to be a `clipboard-unify` service here running
+  #   wl-paste --primary --watch wl-copy
+  # to collapse them into one. That is why Ctrl+C/Ctrl+V and
+  # Shift+Insert fought each other: *any* selection anywhere — including
+  # merely dragging across text in a terminal — immediately overwrote
+  # CLIPBOARD, destroying whatever you had deliberately copied. Removed.
+  #
+  # Alacritty's selection.save_to_clipboard still mirrors selections into
+  # CLIPBOARD, but only within Alacritty, which is predictable.
+  services.cliphist.enable = true; # history: `cliphist list`
 
   # ── Git + signing ─────────────────────────────────────
   programs.git = {
@@ -154,6 +201,18 @@ in
   services.gpg-agent = {
     enable = true;
     pinentry.package = pkgs.pinentry-gnome3;
+  };
+
+  # ── Window buttons in GTK client-side decorations ─────
+  # Firefox (and other GTK apps that draw their own titlebar) read
+  # gtk-decoration-layout to decide which buttons to show. COSMIC sets no
+  # such key, and GTK's built-in fallback is close-only — hence Firefox
+  # having no minimise or maximise button. Themes/fonts are left alone so
+  # COSMIC keeps control of appearance.
+  gtk = {
+    enable = true;
+    gtk3.extraConfig."gtk-decoration-layout" = "appmenu:minimize,maximize,close";
+    gtk4.extraConfig."gtk-decoration-layout" = "appmenu:minimize,maximize,close";
   };
 
   # ── Packages ──────────────────────────────────────────

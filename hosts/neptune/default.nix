@@ -32,19 +32,31 @@ in
   time.timeZone = "Europe/London";
   i18n.defaultLocale = "en_GB.UTF-8";
   console.keyMap = "uk";
-  services.xserver.xkb.layout = "gb";
-
-  # Chinese input (replaces the old ibus cangjie/chewing/pinyin setup)
-  i18n.inputMethod = {
-    enable = true;
-    type = "fcitx5";
-    fcitx5.waylandFrontend = true;
-    fcitx5.addons = with pkgs; [
-      qt6Packages.fcitx5-chinese-addons # pinyin
-      fcitx5-chewing
-      fcitx5-table-extra # cangjie
-    ];
+  # UK ISO (105-key): "gb" layout, pc105 model for the extra key left of
+  # Enter / right of left-Shift (KEY_102ND on the Keychron Q6 ISO).
+  # cosmic-comp reads these into ~/.config/cosmic/com.system76.CosmicComp.
+  services.xserver.xkb = {
+    layout = "gb";
+    model = "pc105";
   };
+
+  # No input method. fcitx5 used to live here (cangjie/chewing/pinyin), but
+  # its zwp_virtual_keyboard writes an absolute modifier mask on every key
+  # event, which cosmic-comp 1.11 applies — clearing Num Lock and Caps Lock
+  # after a single keystroke, and losing "Alt is held" so Alt+Tab switches
+  # once instead of opening the switcher. See hosts/neptune/hardware.nix for
+  # the upstream issue links. Re-add once the VK rework lands upstream:
+  #
+  #   i18n.inputMethod = {
+  #     enable = true;
+  #     type = "fcitx5";
+  #     fcitx5.waylandFrontend = true;
+  #     fcitx5.addons = with pkgs; [
+  #       qt6Packages.fcitx5-chinese-addons # pinyin
+  #       fcitx5-chewing
+  #       fcitx5-table-extra # cangjie
+  #     ];
+  #   };
 
   # Nerd Fonts carry the glyphs starship/eza/yazi/zellij draw
   fonts.packages = with pkgs; [

@@ -30,6 +30,17 @@
   hardware.cpu.intel.updateMicrocode = true;
   nixpkgs.hostPlatform = lib.mkDefault "x86_64-linux";
 
+  # Num Lock clearing itself after every keystroke is NOT a hardware quirk —
+  # it is an upstream cosmic-comp bug, so nothing is configured for it here.
+  # fcitx5's zwp_virtual_keyboard writes an absolute modifier mask (numlock
+  # off) into the seat's locked modifiers on each key event, and cosmic-comp
+  # applies it. Affects Caps Lock the same way. See:
+  #   https://github.com/pop-os/cosmic-epoch/issues/3966
+  #   https://github.com/Smithay/smithay/issues/2221
+  #   https://github.com/pop-os/cosmic-comp/issues/2959  (VK rework; the fix)
+  # Workaround until that lands: don't run an IME, i.e. drop
+  # i18n.inputMethod in hosts/neptune/default.nix.
+
   # Toshiba 5 TB HDD (NTFS). Good place for bulky scratch/output.
   fileSystems."/mnt/toshiba" = {
     device = "/dev/disk/by-label/ToshHDD";

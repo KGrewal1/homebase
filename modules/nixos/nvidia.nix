@@ -24,6 +24,6 @@
   hardware.nvidia-container-toolkit.enable = true;
 
   environment.systemPackages = with pkgs; [
-    nvtopPackages.nvidia
+    nvtop # was nvtopPackages.nvidia; that split is gone, nvtop covers all GPUs
   ];
 }

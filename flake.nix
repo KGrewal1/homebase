@@ -16,7 +16,13 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     # Hardware presets (Intel CPU, SSD)
-    nixos-hardware.url = "github:NixOS/nixos-hardware";
+    nixos-hardware = {
+      url = "github:NixOS/nixos-hardware";
+      # Without this it locks a second, independent nixpkgs (flake.lock ends up
+      # with both "nixpkgs" and "nixpkgs_2"), which then goes stale on its own
+      # schedule since `nix flake update` of the root doesn't touch it.
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     # Declarative COSMIC settings (shortcuts, panel, theme) via home-manager
     cosmic-manager = {
       url = "github:HeitorAugustoLN/cosmic-manager";
