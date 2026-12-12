@@ -170,6 +170,18 @@ in
     autoPrune.enable = true;
   };
 
+  # ── No *automatic* sleep ──────────────────────────────
+  # This box is driven remotely (Claude Code remote control, Tailscale SSH)
+  # and runs long jobs, so an idle timeout suspending it is always a fault.
+  # Deliberate suspend stays available: the sleep key, COSMIC's power menu
+  # and `systemctl suspend` all still work — only the unattended path is shut.
+  #
+  # The automatic timer that actually bit is COSMIC's, set in
+  # modules/home/kirpal.nix (its default suspends after 3 min on AC).
+  # IdleAction below is logind's own idle path; its upstream default is
+  # already "ignore", so this is belt-and-braces and documents the intent.
+  services.logind.settings.Login.IdleAction = "ignore";
+
   # ── Disk health (the old SSD died of write wear) ─────
   services.smartd = {
     enable = true;

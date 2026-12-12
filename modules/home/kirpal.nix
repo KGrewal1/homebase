@@ -93,6 +93,27 @@ in
   wayland.desktopManager.cosmic = {
     enable = true;
 
+    # ── Never suspend ─────────────────────────────────
+    # COSMIC's idle defaults suspend the machine after 3 minutes on AC
+    # (suspend_on_ac_time = 180000 ms), which drops Claude Code remote
+    # control, Tailscale SSH and any long-running job. This is a desktop;
+    # suspending it buys nothing. `value = null` is RON `None` -> never.
+    # Screen still blanks on its own, which is all we actually wanted.
+    idle = {
+      screen_off_time = {
+        __type = "optional";
+        value = 900000; # 15 min, display off only — does not suspend
+      };
+      suspend_on_ac_time = {
+        __type = "optional";
+        value = null; # None: never auto-suspend
+      };
+      suspend_on_battery_time = {
+        __type = "optional";
+        value = null; # no battery on this box, but keep it explicit
+      };
+    };
+
     # COSMIC's "Terminal" action (Super+T, and Ctrl+Alt+T below) opens
     # cosmic-term — a plain shell. Alacritty is still installed, but it
     # execs straight into zellij, which is not what you want from a
