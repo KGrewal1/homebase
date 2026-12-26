@@ -1,7 +1,73 @@
 { inputs, config, lib, pkgs, ... }:
 
 let
-  base = import ../../packages/packages.nix { inherit pkgs lib; };
+  # Package set for the home-manager environment: DELAYED, with the names in
+  # packages/trusted.nix swapped for the newest. A plain `//`, never an overlay:
+  # an overlay would rebuild everything that depends on a swapped package.
+  importNixpkgs = src: import src {
+    inherit (pkgs.stdenv.hostPlatform) system;
+    config.allowUnfree = true;
+  };
+  pkgsTrusted = importNixpkgs inputs.nixpkgs-trusted;
+  pkgsHome = importNixpkgs inputs.nixpkgs-delayed
+    // lib.genAttrs (import ../../packages/trusted.nix) (n: pkgsTrusted.${n});
+
+  delayDays = 3;
+
+  # Sets $flags for nixos-rebuild/nh. Assigned separately so that a failed
+  # lookup stops the update rather than falling back to undelayed packages.
+  updateFlags = ''
+    rev=$(${pkgs.python3}/bin/python3 -I ${../../packages/delayed-rev.py} ${toString delayDays})
+    flags=(
+      --override-input nixpkgs-delayed "github:NixOS/nixpkgs/$rev"
+      --override-input nixpkgs-trusted github:NixOS/nixpkgs/nixpkgs-unstable
+      --no-write-lock-file --refresh
+    )
+  '';
+
+  # `homebase-switch`: apply local edits with the same app versions as the timer.
+  homebaseSwitch = pkgs.writeShellApplication {
+    name = "homebase-switch";
+    runtimeInputs = [ pkgs.nh ];
+    text = ''
+      ${updateFlags}
+      nh os "''${1:-switch}" /home/kirpal/Documents/homebase -- "''${flags[@]}"
+    '';
+  };
+
+  base = import ../../packages/packages.nix { pkgs = pkgsHome; inherit lib; };
+
+  # `homebase-status`: the one place to check on automatic updates.
+  homebaseStatus = pkgs.writeShellApplication {
+    name = "homebase-status";
+    runtimeInputs = with pkgs; [ coreutils nvd systemd ];
+    text = ''
+      profile=/nix/var/nix/profiles/system
+      echo "== Schedule =="
+      systemctl list-timers --all --no-pager nixos-upgrade.timer
+      echo
+      echo "== Last run =="
+      systemctl show nixos-upgrade.service \
+        -p ActiveState -p Result -p ExecMainStartTimestamp -p ExecMainExitTimestamp
+      echo
+      echo "== Reboot needed? =="
+      if [ "$(readlink -f /run/booted-system/kernel /run/booted-system/kernel-modules)" = \
+           "$(readlink -f $profile/kernel $profile/kernel-modules)" ]; then
+        echo "no"
+      else
+        echo "YES - the newest generation has a different kernel or driver"
+      fi
+      echo
+      echo "== Changes in the newest generation =="
+      mapfile -t gens < <(printf '%s\n' "$profile"-*-link | sort -V | tail -n 2)
+      if [ "''${#gens[@]}" -eq 2 ]; then
+        nvd diff "''${gens[@]}"
+      fi
+      echo
+      echo "== Log (all of it: journalctl -u nixos-upgrade) =="
+      journalctl -u nixos-upgrade.service -n 20 --no-pager
+    '';
+  };
 
   # Secrets are optional until hosts/neptune/secrets.yaml exists (see README).
   # Flakes only see git-tracked files, so `git add` it after creating it.
@@ -94,6 +160,37 @@ in
     flake = "/home/kirpal/Documents/homebase";
   };
 
+  # ── Automatic updates ─────────────────────────────────
+  # Every 4 h: rebuild *pushed master* with the newest DELAYED and TRUSTED. BASE stays
+  # at its locked revision. Check on it with `homebase-status`; details under
+  # "Updates" in README.md. Builds from GitHub, not ~/Documents/homebase, so
+  # half-finished edits are never deployed and root never writes to the repo.
+  system.autoUpgrade = {
+    enable = true;
+    flake = "github:KGrewal1/homebase";
+    upgrade = false; # skips the legacy nix-channel update
+    dates = "*-*-* 00/4:00:00";
+    randomizedDelaySec = "15min";
+  };
+  # Stock behaviour is an unconditional live switch. If a pushed BASE bump
+  # changed the kernel or NVIDIA module, that breaks the running desktop
+  # ("Driver/library version mismatch"), so leave those for the next reboot.
+  systemd.services.nixos-upgrade.script = lib.mkForce ''
+    ${updateFlags}
+    ${config.system.build.nixos-rebuild}/bin/nixos-rebuild boot \
+      --flake ${config.system.autoUpgrade.flake} "''${flags[@]}"
+    new=/nix/var/nix/profiles/system
+    if [ "$(readlink -f $new)" = "$(readlink -f /run/current-system)" ]; then
+      echo "homebase: already up to date"
+    elif [ "$(readlink -f /run/booted-system/kernel /run/booted-system/kernel-modules)" = \
+           "$(readlink -f $new/kernel $new/kernel-modules)" ]; then
+      echo "homebase: applying live"
+      $new/bin/switch-to-configuration switch
+    else
+      echo "homebase: kernel or driver changed; will apply at next reboot"
+    fi
+  '';
+
   # Run unpatched binaries: uv pythons, rustup toolchains, VS Code server,
   # ~/bin (GMIN/OPTIM/PATHSAMPLE), claude, etc.
   programs.nix-ld = {
@@ -127,14 +224,28 @@ in
     shell = pkgs.fish;
     # Set a password after install: `sudo nixos-enter --root /mnt -c 'passwd kirpal'`
   };
+  # Same desktop as kirpal, no admin rights. Deliberately in no extra groups:
+  # wheel is sudo, docker is root by another name (it can mount / in a
+  # container), and networkmanager can change system-wide networking. Sound,
+  # video and Wi-Fi work without them. Not in nix.settings.trusted-users either.
+  # No password is set here: `sudo passwd randeep` enables login.
+  users.users.randeep = {
+    isNormalUser = true;
+    uid = 1001;
+    description = "Randeep";
+    shell = pkgs.fish;
+  };
   programs.fish.enable = true;
 
   home-manager = {
     useGlobalPkgs = true;
     useUserPackages = true;
     backupFileExtension = "hm-bak";
-    extraSpecialArgs = { inherit inputs base; };
+    # pkgsBase: the system's own packages, for the few things that stay on BASE
+    extraSpecialArgs = { inherit inputs base; pkgsBase = pkgs; };
+    sharedModules = [ { _module.args.pkgs = lib.mkForce pkgsHome; } ];
     users.kirpal = import ../../modules/home/kirpal.nix;
+    users.randeep = import ../../modules/home/randeep.nix;
   };
 
   # ── Secrets (sops-nix, age) ───────────────────────────
@@ -170,6 +281,18 @@ in
     autoPrune.enable = true;
   };
 
+  # ── Build for the Pi here, not on the Pi ──────────────
+  # phobos is a Pi 4 (aarch64, 4 cores, 3.8 GB). Registering qemu-user via
+  # binfmt lets neptune produce aarch64 derivations, so the Pi never compiles
+  # and never has to evaluate the flake in 3.8 GB of RAM:
+  #
+  #   nixos-rebuild switch --flake .#phobos \
+  #     --target-host phobos --build-host localhost --sudo
+  #
+  # Emulated builds run ~5-10x slower than native x86_64, but a 12700K with
+  # 20 jobs under emulation still beats a Pi 4 building natively, by a lot.
+  boot.binfmt.emulatedSystems = [ "aarch64-linux" ];
+
   # ── No *automatic* sleep ──────────────────────────────
   # This box is driven remotely (Claude Code remote control, Tailscale SSH)
   # and runs long jobs, so an idle timeout suspending it is always a fault.
@@ -177,7 +300,7 @@ in
   # and `systemctl suspend` all still work — only the unattended path is shut.
   #
   # The automatic timer that actually bit is COSMIC's, set in
-  # modules/home/kirpal.nix (its default suspends after 3 min on AC).
+  # modules/home/desktop.nix (its default suspends after 3 min on AC).
   # IdleAction below is logind's own idle path; its upstream default is
   # already "ignore", so this is belt-and-braces and documents the intent.
   services.logind.settings.Login.IdleAction = "ignore";
@@ -194,6 +317,8 @@ in
   zramSwap.enable = true; # compressed swap in RAM, no SSD writes
 
   environment.systemPackages = with pkgs; [
+    homebaseStatus
+    homebaseSwitch
     git
     vim
     curl

@@ -21,6 +21,8 @@
       "credentials=${config.sops.templates."sirius-creds".path}"
       "uid=1000"
       "gid=100"
+      "file_mode=0700" # kirpal only: gid 100 is `users`, which is everyone
+      "dir_mode=0700"
       "vers=3.0"
       "mfsymlinks" # keep symlinks on SMB
       "_netdev"

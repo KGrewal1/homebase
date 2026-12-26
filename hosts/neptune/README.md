@@ -256,11 +256,68 @@ The Sirius mount then appears at `/mnt/sirius/Kirpal_Share` on first access.
 ## Day to day
 
 ```bash
-nh os switch .            # rebuild (shows a diff of what changed)
-nix flake update          # update everything, then switch
+homebase-switch           # apply local edits (shows a diff of what changed)
+homebase-status           # automatic updates: last run, next run, what changed
 sar -d                    # disk write history — keep an eye on SSD wear
 sudo smartctl -a /dev/disk/by-id/nvme-WD_BLACK_SN770_2TB_220734800566
 ```
+
+### Users
+
+| | Admin | Personal settings |
+|---|---|---|
+| `kirpal` | yes: `sudo`, Docker, Nix trusted user | `modules/home/kirpal.nix` |
+| `randeep` | no | `modules/home/randeep.nix` |
+
+Both get the same apps and desktop from `modules/home/desktop.nix`. Sirius and the
+Toshiba drive are readable by kirpal only. Don't add randeep to the `docker`
+group: it is equivalent to root.
+
+```bash
+sudo passwd randeep       # needed once before randeep can log in
+```
+
+### Updates
+
+| | Flake input | Covers | Updated |
+|---|---|---|---|
+| **BASE** | `nixpkgs` | NixOS system: kernel, NVIDIA driver, services, COSMIC | by hand, then reboot |
+| **DELAYED** | `nixpkgs-delayed` | everything in `modules/home/desktop.nix` and `modules/dev` not listed below | every 4 h, to a release at least 3 days old |
+| **TRUSTED** | `nixpkgs-trusted` | the apps in `packages/trusted.nix`: browsers, vendor apps, compilers, network tools | every 4 h, to the newest release |
+
+The delay gives faulty or malicious releases time to be noticed before they
+arrive. If the 3-day-old release can't be worked out, the update fails and
+nothing changes. `delayDays` in `hosts/neptune/default.nix` sets the length.
+
+`texliveFull`, `cudatoolkit` and `cargo-llvm-cov` are in the home config but stay
+on BASE (`pkgsBase`), because they are too big or compile locally.
+
+**Checking on it:** run `homebase-status`. The full log is
+`journalctl -u nixos-upgrade`. The configuration is `system.autoUpgrade` in
+`hosts/neptune/default.nix`.
+
+```bash
+sudo systemctl start nixos-upgrade     # update now
+sudo systemctl stop nixos-upgrade.timer # pause until the next reboot or switch
+sudo nixos-rebuild switch --rollback   # undo the last update (pause first)
+```
+
+**The timer deploys pushed `master`**, so push changes you want to keep: unpushed
+work is replaced at the next run. For local edits use `homebase-switch`, which
+picks the same app versions as the timer. Plain `nh os switch .` uses `flake.lock`
+instead, which can downgrade apps or skip the delay.
+
+**Updating BASE:**
+
+```bash
+nix flake update nixpkgs
+homebase-switch boot      # not `switch`: the running NVIDIA module can't be swapped
+# commit, push, reboot
+```
+
+If the kernel or driver changed, the timer leaves the new generation for the next
+reboot instead of switching live. App updates wait for that reboot too.
+Apps already open keep running the old version until restarted.
 
 Not in nixpkgs, install by hand: `harbor`, `hashcards` (uv/cargo), `magic-trace`,
 rustup toolchains (`rustup toolchain install ...`), Zotero

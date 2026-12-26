@@ -45,6 +45,6 @@
   fileSystems."/mnt/toshiba" = {
     device = "/dev/disk/by-label/ToshHDD";
     fsType = "ntfs3";
-    options = [ "uid=1000" "gid=100" "nofail" "noatime" "x-systemd.automount" ];
+    options = [ "uid=1000" "gid=100" "umask=0077" "nofail" "noatime" "x-systemd.automount" ];
   };
 }

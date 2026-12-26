@@ -1,6 +1,14 @@
 {
   inputs = {
+    # BASE: the NixOS system — kernel, NVIDIA driver, services, COSMIC.
+    # Bump deliberately, then `nh os boot .` and reboot.
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+    # DELAYED: the home-manager environments on neptune, at least 3 days
+    # behind the channel. TRUSTED: the apps in packages/trusted.nix, newest.
+    # Same branch, separate lock nodes, so they move without the kernel. Both
+    # auto-update every 4 h; see "Updates" in hosts/neptune/README.md.
+    nixpkgs-delayed.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+    nixpkgs-trusted.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
     home-manager = {
       url = "github:nix-community/home-manager";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -80,6 +88,15 @@
           system = "x86_64-linux";
           modules = [ ./modules/nixos/base.nix ./modules/nixos/desktop.nix ./modules/nixos/cuda.nix ];
         };
+        # Raspberry Pi 4: headless ARM tasks + Tailscale exit node.
+        # Built on neptune via binfmt, never on the Pi:
+        #   nixos-rebuild switch --flake .#phobos \
+        #     --target-host phobos --build-host localhost --sudo
+        phobos = mkNixosSystem {
+          system = "aarch64-linux";
+          modules = [ ./hosts/phobos ];
+        };
+        # SD/USB image used to get NixOS onto a Pi in the first place.
         rpi = mkNixosSystem {
           system = "aarch64-linux";
           modules = [ ./modules/nixos/base.nix ./modules/nixos/rpi.nix ];
